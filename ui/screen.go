@@ -428,7 +428,7 @@ func (s *screen) reflow(row, col, curRow, curCol int) (int, int) {
 	s.hist.reset()
 	// Lines are wrapped again, the old line numbers mean nothing
 	s.sel = selection{}
-	for _, l := range out[max(0, top-historyLines):top] {
+	for _, l := range out[max(0, top-len(s.hist.lines)):top] {
 		s.hist.push(l)
 	}
 	s.histTotal = s.hist.len()
@@ -708,6 +708,24 @@ func (s *screen) LineText(row int) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// setHistoryLines keeps up to n lines above the screen, the newest of them
+// when there were more. A selection or a search in lines dropped goes.
+func (s *screen) setHistoryLines(n int) {
+	s.mu.Lock()
+	if n < s.hist.len() {
+		s.sel = selection{}
+	}
+	s.hist.resize(n)
+	s.offset = min(s.offset, s.hist.len())
+	s.find.stale = true
+	s.viewDirty = true
+	row, col := s.curRow, s.curCol
+	s.mu.Unlock()
+
+	// Drawn again, the view and the scroll bar may have changed
+	s.Flush(row, col)
 }
 
 // ClearHistory drops the lines above the screen, see terminal.Screen
@@ -1123,8 +1141,17 @@ func (r *screenRenderer) Refresh() {
  * ================================
  */
 
-// historyLines is the maximum number of lines kept after they scroll off the screen
-const historyLines = 2000
+// historyLines is the maximum number of lines kept after they scroll off the
+// screen, set in the settings (Scrollback), see setHistoryLines
+var historyLines = defaultHistoryLines
+
+// The default number of history lines and the limits of the setting: more
+// lines take more memory, about 50 bytes a column of each
+const (
+	defaultHistoryLines = 2000
+	minHistoryLines     = 100
+	maxHistoryLines     = 100000
+)
 
 // history is a ring buffer of the lines scrolled off the top of the screen
 type history struct {
@@ -1155,6 +1182,19 @@ func (h *history) push(l line) line {
 	h.lines[h.head] = l
 	h.head = (h.head + 1) % max
 	return old
+}
+
+// resize makes room for n lines, the newest are kept
+func (h *history) resize(n int) {
+	if n == len(h.lines) {
+		return
+	}
+	keep := min(h.count, n)
+	lines := make([]line, n)
+	for i := range keep {
+		lines[i] = h.at(h.count - keep + i)
+	}
+	h.lines, h.head, h.count = lines, 0, keep
 }
 
 // at returns the i-th line, 0 is the oldest

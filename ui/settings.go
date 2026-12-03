@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"fyne.io/fyne/v2"
@@ -32,6 +33,7 @@ const (
 	prefAutoCopy    = "autoCopy"
 	prefNoteCursor  = "noteCursor"
 	prefPagesTheme  = "pagesFollowTheme"
+	prefScrollback  = "scrollbackLines"
 )
 
 // The font sizes the setting offers
@@ -55,6 +57,8 @@ func LoadSettings(a fyne.App, th *yatheme.YatermTheme) {
 	autoCopy = p.BoolWithFallback(prefAutoCopy, true)
 	note.SetCursorWidth(noteCursorWidth(savedNoteCursor(p)))
 	yatheme.SetPagesFollowApp(p.Bool(prefPagesTheme))
+	// A number saved out of the limits is brought into them
+	historyLines = max(minHistoryLines, min(p.IntWithFallback(prefScrollback, defaultHistoryLines), maxHistoryLines))
 }
 
 // The widths of the cursor of a note as the settings show them
@@ -115,6 +119,7 @@ type settings struct {
 	autoCopy    bool
 	noteCursor  string
 	pagesTheme  bool // the note and Markdown pages in the terminal's theme
+	scrollback  int  // the history lines of a terminal, 0 when not a valid number
 }
 
 // cursorShapeNames are the cursor shapes as the settings show them
@@ -144,6 +149,7 @@ func showSettings(w fyne.Window) {
 		autoCopy:    autoCopy,
 		noteCursor:  savedNoteCursor(fyne.CurrentApp().Preferences()),
 		pagesTheme:  yatheme.PagesFollowApp(),
+		scrollback:  historyLines,
 	}
 
 	var d dialog.Dialog
@@ -153,6 +159,10 @@ func showSettings(w fyne.Window) {
 				dialog.ShowError(fmt.Errorf("the default program %q is not found", s.program), w)
 				return
 			}
+		}
+		if s.scrollback == 0 {
+			dialog.ShowError(fmt.Errorf("the scrollback must be a number of lines from %d to %d", minHistoryLines, maxHistoryLines), w)
+			return
 		}
 		d.Hide()
 		applySettings(s, th)
@@ -217,7 +227,18 @@ func versionPage() fyne.CanvasObject {
 	)
 }
 
-// generalPage has the program new tabs and panes run and the auto copy
+// parseScrollback is the number of history lines in text, 0 when it is not
+// a number within the limits
+func parseScrollback(text string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(text))
+	if err != nil || n < minHistoryLines || n > maxHistoryLines {
+		return 0
+	}
+	return n
+}
+
+// generalPage has the program new tabs and panes run, the auto copy and the
+// scrollback
 func generalPage(s *settings) fyne.CanvasObject {
 	prog := widget.NewEntry()
 	prog.SetPlaceHolder(pty.DefaultProgram())
@@ -252,11 +273,28 @@ func generalPage(s *settings) fyne.CanvasObject {
 	})
 	copyCheck.SetChecked(s.autoCopy)
 
-	form := widget.NewForm(
-		widget.NewFormItem("Default program", container.NewBorder(nil, nil, nil, reset, prog)),
-		widget.NewFormItem("Auto copy", copyCheck),
+	scrollback := widget.NewEntry()
+	scrollback.SetText(strconv.Itoa(s.scrollback))
+	scrollback.Validator = func(text string) error {
+		if parseScrollback(text) == 0 {
+			return fmt.Errorf("%d to %d", minHistoryLines, maxHistoryLines)
+		}
+		return nil
+	}
+	scrollback.OnChanged = func(text string) {
+		s.scrollback = parseScrollback(text)
+	}
+	scrollbackItem := widget.NewFormItem("Scrollback", scrollback)
+	scrollbackItem.HintText = fmt.Sprintf("Lines kept above the screen in each pane, %d to %d. More lines use more memory.",
+		minHistoryLines, maxHistoryLines)
+
+	// The program with its hint under it, then the others, lined up as one
+	// form
+	forms := alignedForms(
+		[]*widget.FormItem{widget.NewFormItem("Default program", container.NewBorder(nil, nil, nil, reset, prog))},
+		[]*widget.FormItem{widget.NewFormItem("Auto copy", copyCheck), scrollbackItem},
 	)
-	page := container.NewVBox(form, hint, widget.NewSeparator(), tmuxHint)
+	page := container.NewVBox(forms[0], hint, forms[1], widget.NewSeparator(), tmuxHint)
 	if runtime.GOOS == "windows" {
 		page.Add(widget.NewSeparator())
 		page.Add(conptyInfo())
@@ -402,7 +440,8 @@ func padOptions(groups ...[]string) func([]string) []string {
 
 // alignedForms makes a form of each group of items, their labels as wide as
 // the widest of all, so their columns line up as the parts of one form. The
-// labels are drawn as widget.Form draws them, bold and to the right.
+// labels are drawn as widget.Form draws them, bold and to the right, and so
+// is a hint under its value.
 func alignedForms(groups ...[]*widget.FormItem) []fyne.CanvasObject {
 	label := func(text string) *widget.RichText {
 		l := widget.NewRichTextWithText(text)
@@ -424,7 +463,16 @@ func alignedForms(groups ...[]*widget.FormItem) []fyne.CanvasObject {
 		form := container.New(layout.NewFormLayout())
 		for _, it := range items {
 			form.Add(container.New(minWidthLayout{width}, label(it.Text)))
-			form.Add(it.Widget)
+			value := it.Widget
+			if it.HintText != "" {
+				// As widget.Form shows it: small and faint, under the value
+				hint := widget.NewLabel(it.HintText)
+				hint.SizeName = theme.SizeNameCaptionText
+				hint.Importance = widget.LowImportance
+				hint.Wrapping = fyne.TextWrapWord
+				value = container.New(layout.NewCustomPaddedVBoxLayout(0), it.Widget, hint)
+			}
+			form.Add(value)
 		}
 		forms[i] = form
 	}
@@ -739,6 +787,16 @@ func applySettings(s *settings, th *yatheme.YatermTheme) {
 	autoCopy = s.autoCopy
 	a.Preferences().SetString(prefNoteCursor, s.noteCursor)
 	a.Preferences().SetBool(prefPagesTheme, s.pagesTheme)
+	a.Preferences().SetInt(prefScrollback, s.scrollback)
+	historyLines = s.scrollback
+	// Every terminal keeps the new number of lines, the tmux panes too
+	for _, tab := range tabControl.items {
+		if root, ok := tab.Content.(*pane); ok {
+			for _, p := range root.leaves() {
+				p.screen.setHistoryLines(historyLines)
+			}
+		}
+	}
 	yatheme.SetPagesFollowApp(s.pagesTheme)
 	note.SetCursorWidth(noteCursorWidth(s.noteCursor))
 	// The notes and the editors of the Markdown pages
