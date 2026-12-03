@@ -35,6 +35,8 @@ const (
 	actPaste      action = "paste"
 	actPaste2     action = "paste2"
 	actSearch     action = "search"
+	actScrollUp   action = "scrollPageUp"
+	actScrollDown action = "scrollPageDown"
 
 	actDividerLeft  action = "dividerLeft"
 	actDividerRight action = "dividerRight"
@@ -66,6 +68,8 @@ var actions = []struct {
 	{actPaste, "Paste"},
 	{actPaste2, "Paste (second key)"},
 	{actSearch, "Search"},
+	{actScrollUp, "Scroll up a page"},
+	{actScrollDown, "Scroll down a page"},
 }
 
 // keyBinding is a key with its modifiers, the zero value is no key
@@ -96,6 +100,9 @@ var defaultBindings = map[action]keyBinding{
 	actPaste:      clipboardKey(fyne.KeyV),
 	actPaste2:     {fyne.KeyInsert, fyne.KeyModifierShift},
 	actSearch:     {fyne.KeyF, fyne.KeyModifierControl},
+	// With Shift as in other terminals, PageUp and PageDown are the program's
+	actScrollUp:   {fyne.KeyPageUp, fyne.KeyModifierShift},
+	actScrollDown: {fyne.KeyPageDown, fyne.KeyModifierShift},
 
 	actDividerLeft:  {fyne.KeyLeft, fyne.KeyModifierControl | fyne.KeyModifierShift},
 	actDividerRight: {fyne.KeyRight, fyne.KeyModifierControl | fyne.KeyModifierShift},
@@ -174,7 +181,22 @@ var modifierNames = []struct {
 	{fyne.KeyModifierSuper, "Super"},
 }
 
-// String writes a binding like "Ctrl+Shift+Right", "" for none
+// keyLabels are the names the settings show for keys whose names in Fyne,
+// which are kept in the saved shortcuts, read badly
+var keyLabels = map[fyne.KeyName]string{
+	fyne.KeyPageUp:   "PageUp",   // "Prior"
+	fyne.KeyPageDown: "PageDown", // "Next"
+}
+
+// label is the binding as the settings show it, see keyLabels, "" for none
+func (b keyBinding) label() string {
+	if l, ok := keyLabels[b.Key]; ok {
+		return strings.TrimSuffix(b.String(), string(b.Key)) + l
+	}
+	return b.String()
+}
+
+// String is the binding as it is saved, e.g. "Ctrl+Shift+C", "" for none
 func (b keyBinding) String() string {
 	if b.none() {
 		return ""
@@ -236,6 +258,11 @@ func (p *pane) runShortcut(key fyne.KeyName, mods fyne.KeyModifier) bool {
 	if !ok {
 		return false
 	}
+	// A program on the alternate screen (e.g. less, vim) has no history to
+	// scroll, the keys are its, e.g. a Shift+PageUp of its own
+	if (act == actScrollUp || act == actScrollDown) && p.screen != nil && p.screen.onAlternate() {
+		return false
+	}
 	p.runAction(act)
 	return true
 }
@@ -287,6 +314,10 @@ func (p *pane) runAction(act action) {
 		p.paste(fyne.CurrentApp().Clipboard())
 	case actSearch:
 		p.showSearch()
+	case actScrollUp:
+		p.screen.scrollPage(1)
+	case actScrollDown:
+		p.screen.scrollPage(-1)
 	}
 }
 

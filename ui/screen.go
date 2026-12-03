@@ -638,6 +638,23 @@ func (s *screen) scrollLines(n int) {
 	s.scrollToLocked(s.offset + n)
 }
 
+// scrollPage scrolls the view a page back into the history (dir 1) or forward
+// (dir -1): the height of the screen less a line, which stays in view to
+// read on from
+func (s *screen) scrollPage(dir int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.scrollToLocked(s.offset + dir*max(1, s.row-1))
+}
+
+// onAlternate tells the alternate screen is shown, e.g. by less or vim
+func (s *screen) onAlternate() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.alt
+}
+
 // scrollTo moves the view offset lines back into the history, e.g. for the
 // scroll bar
 func (s *screen) scrollTo(offset int) {

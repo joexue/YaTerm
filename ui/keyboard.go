@@ -226,11 +226,16 @@ func (p *pane) TypedRune(r rune) {
 	_, _ = p.term.Write(b[:size])
 }
 
-// TypedKey gets keys without Ctrl, Alt or Super, those go to TypedShortcut.
+// TypedKey gets keys without Ctrl, Alt or Super, those go to TypedShortcut,
+// and YaTerm's shortcuts with only Shift, e.g. Shift+PageUp to scroll.
 // It is called for printable keys too, which send nothing here as their
 // character comes through TypedRune.
 func (p *pane) TypedKey(ke *fyne.KeyEvent) {
 	if p.tmuxControl != nil {
+		return
+	}
+	// YaTerm's shortcuts with only Shift held come here, e.g. Shift+PageUp
+	if p.runShortcut(ke.Name, p.mods) {
 		return
 	}
 	if seq := p.keySequence(ke.Name, p.mods); seq != nil {

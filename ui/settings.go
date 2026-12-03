@@ -638,7 +638,7 @@ func shortcutsPage(s *settings, w fyne.Window) fyne.CanvasObject {
 				l.SetText("None")
 			} else {
 				l.Importance = widget.SuccessImportance
-				l.SetText(b.String())
+				l.SetText(b.label())
 			}
 		}
 	}
@@ -650,7 +650,7 @@ func shortcutsPage(s *settings, w fyne.Window) fyne.CanvasObject {
 			for other, ob := range s.bindings {
 				if other != act && ob == b {
 					s.bindings[other] = keyBinding{}
-					note.SetText(b.String() + " was the key of " + actionName(other) + ", which has none now.")
+					note.SetText(b.label() + " was the key of " + actionName(other) + ", which has none now.")
 				}
 			}
 		}
