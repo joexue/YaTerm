@@ -26,6 +26,5 @@ func main() {
 	t := ui.NewTabControl(w)
 
 	w.SetContent(t)
-	ui.KeepSizeWhenMinimized(w)
 	w.ShowAndRun()
 }
